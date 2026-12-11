@@ -1456,26 +1456,6 @@ void llm_graph_result::set_outputs(const llm_graph_params & params) {
             }
         }
     }
-    for (auto * tensor : t_sampled) {
-        if (tensor != nullptr) {
-            ggml_set_output(tensor);
-        }
-    }
-    for (auto * tensor : t_sampled_probs) {
-        if (tensor != nullptr) {
-            ggml_set_output(tensor);
-        }
-    }
-    for (auto * tensor : t_sampled_logits) {
-        if (tensor != nullptr) {
-            ggml_set_output(tensor);
-        }
-    }
-    for (auto * tensor : t_candidates) {
-        if (tensor != nullptr) {
-            ggml_set_output(tensor);
-        }
-    }
 }
 
 bool llm_graph_result::can_reuse(const llm_graph_params & params) {
@@ -4286,7 +4266,10 @@ void llm_graph_context::build_sampling() const {
             assert(sampler->iface->backend_apply);
             sampler->iface->backend_apply(sampler, ctx0, gf, &data);
 
+            // The allocation plan can be reused with a different set of active sequences.
+            // Reserve every chain's outputs even when this ubatch does not read them.
             if (data.sampled != nullptr) {
+                ggml_set_output(data.sampled);
                 if (active) {
                     res->t_sampled[row] = data.sampled;
                 }
@@ -4295,6 +4278,7 @@ void llm_graph_context::build_sampling() const {
             }
 
             if (data.probs != nullptr) {
+                ggml_set_output(data.probs);
                 if (active) {
                     res->t_sampled_probs[row] = data.probs;
                 }
@@ -4303,6 +4287,7 @@ void llm_graph_context::build_sampling() const {
             }
 
             if (data.logits != nullptr) {
+                ggml_set_output(data.logits);
                 if (active) {
                     res->t_sampled_logits[row] = data.logits;
                 }
@@ -4311,6 +4296,7 @@ void llm_graph_context::build_sampling() const {
             }
 
             if (data.candidates != nullptr) {
+                ggml_set_output(data.candidates);
                 if (active) {
                     res->t_candidates[row] = data.candidates;
                 }
