@@ -1691,6 +1691,43 @@ static void test_multi_output_limit(const test_params & params) {
     printf("backend multi-output limit test PASSED\n");
 }
 
+static void test_multi_output_switch_sequence(const test_params & params) {
+    constexpr int k    = 10;
+    constexpr int rows = 7;
+    constexpr int capacity = rows + 1;
+    llama_sampler_ptr chain_0(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+    llama_sampler_ptr chain_1(llama_sampler_chain_init(llama_sampler_chain_default_params()));
+    llama_sampler_chain_add(chain_0.get(), llama_sampler_init_top_k(k));
+    llama_sampler_chain_add(chain_1.get(), llama_sampler_init_top_k(k));
+    std::vector<llama_sampler_seq_config> configs = {{ 0, chain_0.get() }, { 1, chain_1.get() }};
+    std::vector<llama_sampler_seq_config> no_samplers;
+    test_context sampled(params, configs,     2, 2*capacity, rows, capacity);
+    test_context raw    (params, no_samplers, 2, 2*capacity, rows, capacity);
+
+    // Each ubatch fills one chain, leaving the other chain inactive.
+    for (auto * ctx : { sampled.ctx.get(), raw.ctx.get() }) {
+        common_batch batch(ctx);
+        for (llama_seq_id seq : { 0, 1 }) {
+            for (int pos = 0; pos < rows; ++pos) {
+                batch.add(pos % 2 ? llama_vocab_eos(sampled.vocab) : llama_vocab_bos(sampled.vocab), pos, seq, true);
+            }
+        }
+        GGML_ASSERT(llama_process(ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0);
+    }
+    for (int row = 0; row < 2*rows; ++row) {
+        const auto * ids    = llama_get_sampled_candidates_ith(sampled.ctx.get(), row);
+        const auto * logits = llama_get_sampled_logits_ith(sampled.ctx.get(), row);
+        const auto * ref    = llama_get_logits_ith(raw.ctx.get(), row);
+        GGML_ASSERT(ids && logits && ref);
+        GGML_ASSERT(llama_get_sampled_candidates_count_ith(sampled.ctx.get(), row) == k);
+        GGML_ASSERT(llama_get_sampled_logits_count_ith(sampled.ctx.get(), row) == k);
+        for (int i = 0; i < k; ++i) {
+            GGML_ASSERT(ids[i] >= 0 && ids[i] < llama_vocab_n_tokens(sampled.vocab));
+            GGML_ASSERT(std::abs(logits[i] - ref[ids[i]]) < 1e-3f);
+        }
+    }
+}
+
 static void test_multi_output_multi_sequence_dist(const test_params & params) {
     const llama_vocab * vocab = llama_model_get_vocab(params.model.get());
     const int32_t n_vocab = llama_vocab_n_tokens(vocab);
@@ -2138,6 +2175,7 @@ static const backend_test_case BACKEND_TESTS[] = {
     { "test_set_sampler",            test_set_sampler,            true },
     // multiple outputs per sequence
     { "test_multi_output_limit",                  test_multi_output_limit,               true },
+    { "test_multi_output_switch_sequence",        test_multi_output_switch_sequence,     true },
     { "test_multi_output_multi_sequence_dist",    test_multi_output_multi_sequence_dist, true },
     { "test_multi_output_dist_transaction",       test_multi_output_dist_transaction,    true },
     { "test_multi_output_sampling_chain",         test_multi_output_sampling_chain,      true },
